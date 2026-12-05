@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>curl</title>
+<script>
+  // Seed from OS scheme; env:get (host theme) overrides right after load.
+  document.documentElement.dataset.theme =
+    matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+</script>
+<style>
+  /* Tool window runs on its own origin (folyn-extension://) — host theme vars
+     and Tailwind classes are unavailable, so this is a token-for-token copy of
+     the host palette ([data-theme] blocks) from apps/desktop/src/index.css, in
+     the same shape the ai-assistant tool window uses. Keep in sync when the
+     host styles change. */
+  :root {
+    --font-ui: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #f0f2f8; --panel: #fff; --surf: #f8f9fd; --surf2: #eef0f8;
+    --hov: #e8ecf8; --act: #dde3f5; --brd: #dde2f0; --brd2: #c8d0e8;
+    --t1: #1a2040; --t2: #4a5580; --t3: #8892b0; --t4: #c0c8e0;
+    --acc: #3a6ef0; --accdim: #dce8ff; --accglow: rgba(58,110,240,.08);
+    --green: #22a863; --red: #d94040; --purple: #8040d0; --inp: #f4f5f8;
+    --amber: #d4820a;
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b0d14; --panel: #0f1219; --surf: #13161f; --surf2: #181c28;
+    --hov: #1b1f2e; --act: #1e2438; --brd: #1c2136; --brd2: #252d4a;
+    --t1: #e2e8f8; --t2: #9aa5c0; --t3: #6b7a96; --t4: #3a4560;
+    --acc: #5b8af5; --accdim: #131d42; --accglow: rgba(91,138,245,.1);
+    --green: #3dd68c; --red: #f06a6a; --purple: #b87cf5; --inp: #0f1219;
+    --amber: #f5a623;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font: 12.5px/1.5 var(--font-ui); color: var(--t1); background: var(--panel);
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font-family: var(--font-ui); cursor: pointer; border: none; background: none; color: inherit; }
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--brd2); border-radius: 2px; }
+
+  .root { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; }
+
+  /* ── header ── */
+  .bar {
+    display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+    border-bottom: 1px solid var(--brd); flex-shrink: 0;
+  }
+  .title { font-weight: 600; font-size: 13px; }
+  .exit-badge {
+    display: inline-flex; align-items: center; padding: 0 8px; height: 18px;
+    border-radius: 999px; font: 11px/1 var(--font-mono); background: var(--surf2);
+    color: var(--t2);
+  }
+  .exit-badge.ok { color: var(--green); }
+  .exit-badge.err { color: var(--red); }
+  .exit-badge.killed { color: var(--t3); }
+  /* HTTP 状态徽标：2xx 绿 / 3xx+1xx 蓝 / 4xx 琥珀 / 5xx 红 / 000 灰。 */
+  .http-badge {
+    display: inline-flex; align-items: center; padding: 0 8px; height: 18px;
+    border-radius: 999px; font: 11px/1 var(--font-mono); background: var(--surf2);
+    color: var(--t2); flex-shrink: 0;
+  }
+  .http-badge.s2 { color: var(--green); }
+  .http-badge.s3 { color: var(--acc); }
+  .http-badge.s4 { color: var(--amber); }
+  .http-badge.s5 { color: var(--red); }
+  .http-badge.s0 { color: var(--t3); }
+  /* 耗时 chips：DNS/TCP/TLS/TTFB/总（curl 的累计耗时点）。容器吃掉中间
+     的剩余宽度，窄窗口时省略号截断（title 带完整文本）。 */
+  .chips {
+    display: flex; align-items: center; gap: 4px; flex: 1 1 0; min-width: 0;
+    overflow: hidden;
+  }
+  .chip {
+    display: inline-flex; align-items: center; padding: 0 6px; height: 16px;
+    border-radius: 999px; background: var(--surf2); color: var(--t2);
+    font: 10px var(--font-mono); white-space: nowrap; flex-shrink: 0;
+  }
+  .chip .k { color: var(--t3); margin-right: 3px; }
+  .chip.none { color: var(--t4); }
+  .meta { color: var(--t3); font: 11px var(--font-mono); flex-shrink: 0; }
+  .spacer { flex: 1; }
+  .icon-btn {
+    width: 24px; height: 24px; display: inline-flex; align-items: center;
+    justify-content: center; border-radius: 5px; color: var(--t3);
+    transition: background .12s, color .12s;
+  }
+  .icon-btn:hover { background: var(--hov); color: var(--t1); }
+  .icon-btn.active { background: var(--accdim); color: var(--acc); }
+
+  /* ── command ── */
+  /* overlay 编辑器：.cmd-ed 持有边框/背景/焦点环（内含 min-height），
+     底层 <pre class="cmd-hl"> 渲染高亮、顶层透明 textarea 承接输入。
+     边框绝不能留在 textarea 上 —— pre 是 inset:0 对齐 .cmd-ed 的 padding
+     box（padding:0），textarea 自带 1px 边框会让两层内容宽度差 1px、
+     折行点错开。两层字体/行高/内边距/white-space/overflow-wrap/tab-size
+     必须逐字相同。 */
+  .cmd-wrap { padding: 10px 12px 8px; border-bottom: 1px solid var(--brd); flex-shrink: 0; }
+  .cmd-ed {
+    position: relative; padding: 0; min-height: 54px;
+    border: 1px solid var(--brd); border-radius: 8px; background: var(--inp);
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .cmd-ed:focus-within { border-color: var(--acc); box-shadow: 0 0 0 3px var(--accglow); }
+  .cmd-hl {
+    position: absolute; inset: 0; margin: 0; border: 0; padding: 8px 10px;
+    overflow: hidden; pointer-events: none; user-select: none;
+    font: 12px/1.55 var(--font-mono);
+    white-space: pre-wrap; overflow-wrap: break-word; tab-size: 4;
+  }
+  /* UA 样式表给 code 直接声明了 font-family: monospace —— 继承会输给它，
+     两层就会用不同字体（宽度不同、错位），必须显式继承。 */
+  .cmd-hl code { font: inherit; }
+  .cmd {
+    display: block; width: 100%; resize: none; outline: none; border: 0;
+    padding: 8px 10px; background: transparent; color: transparent;
+    caret-color: var(--t1);
+    font: 12px/1.55 var(--font-mono);
+    white-space: pre-wrap; overflow-wrap: break-word; tab-size: 4;
+    position: relative; z-index: 1;
+  }
+  .cmd::placeholder { color: var(--t4); }
+  /* ── curl 语法高亮（只用现有主题变量；粗体/斜体不改变等宽字体的步进）── */
+  .tok-kw { color: var(--acc); font-weight: 600; }
+  .tok-method { color: var(--acc); font-weight: 600; }
+  .tok-flag { color: var(--purple); }
+  .tok-url { color: var(--acc); }
+  .tok-str { color: var(--green); }
+  .tok-json-key { color: var(--acc); }
+  .tok-json-num { color: var(--purple); }
+  .tok-comment { color: var(--t3); font-style: italic; }
+  .tok-err { color: var(--red); }
+  .tok-cont { color: var(--t3); }
+  .cmd-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .hint { flex: 1; color: var(--t3); font-size: 11px; }
+  .primary-btn {
+    padding: 5px 16px; border-radius: 7px; background: var(--acc); color: #fff;
+    font: inherit; font-size: 12px; font-weight: 500;
+    transition: filter .12s, opacity .12s;
+  }
+  .primary-btn:hover:not(:disabled) { filter: brightness(1.08); }
+  .primary-btn:disabled { opacity: .55; cursor: default; }
+  /* 运行中变「停止」：可点击取消当前请求。 */
+  .primary-btn.stop { background: var(--red); }
+  .primary-btn.stop:hover:not(:disabled) { filter: brightness(1.12); }
+
+  /* ── output ── */
+  .out { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .tabs {
+    display: flex; align-items: center; padding: 0 8px; flex-shrink: 0;
+    border-bottom: 1px solid var(--brd);
+  }
+  .tab {
+    display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px 4px;
+    color: var(--t3); font-size: 12px; border-bottom: 2px solid transparent;
+    margin-bottom: -1px; transition: color .12s, border-color .12s;
+  }
+  .tab:hover { color: var(--t1); }
+  .tab.active { color: var(--acc); border-bottom-color: var(--acc); font-weight: 600; }
+  .tab .size { color: var(--t4); font: 10px var(--font-mono); }
+  /* stdout 是 JSON 时的 [美化|原文] 视图切换（仅 stdout 标签页语义）。 */
+  .view-toggle {
+    display: inline-flex; margin-left: 6px; border: 1px solid var(--brd);
+    border-radius: 6px; overflow: hidden; flex-shrink: 0;
+  }
+  .vt-btn {
+    padding: 3px 10px; font-size: 11px; color: var(--t3);
+    transition: background .12s, color .12s;
+  }
+  .vt-btn:hover { color: var(--t1); }
+  .vt-btn.active { background: var(--accdim); color: var(--acc); font-weight: 600; }
+  .out-pre {
+    flex: 1; min-height: 0; overflow: auto; padding: 10px 12px;
+    font: 11.5px/1.6 var(--font-mono); color: var(--t1);
+    white-space: pre-wrap; overflow-wrap: break-word; user-select: text;
+  }
+  .out-pre.empty { color: var(--t4); font-family: var(--font-ui); }
+  .out-pre.is-error { color: var(--red); }
+
+  .status {
+    flex-shrink: 0; padding: 5px 12px; border-top: 1px solid var(--brd);
+    color: var(--t3); font-size: 11.5px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .status[data-kind="run"] { color: var(--t2); }
+  .status[data-kind="ok"] { color: var(--green); }
+  .status[data-kind="err"] { color: var(--red); }
+
+  /* ── history popover ── */
+  .hist {
+    position: absolute; top: 40px; right: 10px; width: 400px; max-width: calc(100% - 20px);
+    max-height: 60%; display: flex; flex-direction: column;
+    background: var(--panel); border: 1px solid var(--brd2); border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.18); z-index: 30; overflow: hidden;
+  }
+  .hist-head {
+    display: flex; align-items: center; gap: 6px; padding: 7px 10px;
+    border-bottom: 1px solid var(--brd); color: var(--t2); font-size: 12px; font-weight: 600;
+  }
+  .hist-badge { color: var(--t4); font: 10px var(--font-mono); }
+  .hist-clear { color: var(--t3); font-size: 11px; padding: 2px 6px; border-radius: 5px; }
+  .hist-clear:hover { background: var(--hov); color: var(--red); }
+  .hist-filter { padding: 6px 8px 2px; }
+  .hist-filter input {
+    width: 100%; padding: 4px 8px; border: 1px solid var(--brd); border-radius: 6px;
+    background: var(--inp); color: var(--t1); font: 11px var(--font-mono);
+    outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  .hist-filter input::placeholder { color: var(--t4); }
+  .hist-filter input:focus { border-color: var(--acc); box-shadow: 0 0 0 2px var(--accglow); }
+  .hist-list { overflow: auto; padding: 4px; }
+  .hist-item { position: relative; padding: 6px 26px 6px 26px; border-radius: 6px; cursor: pointer; }
+  .hist-item:hover { background: var(--hov); }
+  .hist-item.pinned { background: var(--surf); }
+  .hist-item.pinned:hover { background: var(--hov); }
+  .hist-pin {
+    position: absolute; top: 4px; left: 4px; width: 18px; height: 18px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 4px; color: var(--t4); transition: color .12s;
+  }
+  .hist-pin:hover { color: var(--amber); }
+  .hist-item.pinned .hist-pin { color: var(--amber); }
+  .hist-cmd {
+    font: 11px var(--font-mono); color: var(--t1);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .hist-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+  .mini-exit {
+    font: 10px var(--font-mono); padding: 0 6px; height: 14px;
+    display: inline-flex; align-items: center; border-radius: 999px;
+    background: var(--surf2); color: var(--t3);
+  }
+  .mini-exit.ok { color: var(--green); }
+  .mini-exit.err { color: var(--red); }
+  .mini-exit.killed { color: var(--t3); }
+  .mini-exit.s2 { color: var(--green); }
+  .mini-exit.s3 { color: var(--acc); }
+  .mini-exit.s4 { color: var(--amber); }
+  .mini-exit.s5 { color: var(--red); }
+  .mini-exit.s0 { color: var(--t3); }
+  .hist-time { color: var(--t4); font-size: 10.5px; }
+  .hist-del {
+    position: absolute; top: 6px; right: 4px; width: 18px; height: 18px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 4px; color: var(--t4); opacity: 0; transition: opacity .12s;
+  }
+  .hist-item:hover .hist-del { opacity: 1; }
+  .hist-del:hover { color: var(--red); background: var(--act); }
+  .hist-empty { padding: 14px 10px; color: var(--t4); font-size: 11.5px; text-align: center; }
+
+  /* ── toast ── */
+  .toast {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    background: var(--surf); border: 1px solid var(--brd2); border-radius: 8px;
+    padding: 6px 14px; font-size: 12px; color: var(--t1); z-index: 50;
+    box-shadow: 0 8px 24px rgba(0,0,0,.14);
+  }
+</style>
+</head>
+<body>
+  <main class="root">
+    <header class="bar">
+      <span class="title">curl</span>
+      <span class="exit-badge" id="exitBadge" hidden>exit 0</span>
+      <span class="http-badge" id="httpBadge" hidden>HTTP 200</span>
+      <span class="chips" id="chips"></span>
+      <span class="meta" id="metaText"></span>
+      <button class="icon-btn" id="silentBtn" title="静音进度表（注入 -sS：关 curl 进度表、保留真实错误）">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+      </button>
+      <button class="icon-btn" id="statsBtn" title="运行时注入 -w 统计（HTTP 状态/耗时分解）">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l4-8 4 4 4-9 4 13"/></svg>
+      </button>
+      <button class="icon-btn" id="histBtn" title="历史">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 13.5"/></svg>
+      </button>
+    </header>
+
+    <section class="cmd-wrap">
+      <div class="cmd-ed" id="cmdEd">
+        <pre class="cmd-hl" id="cmdHl" aria-hidden="true"><code id="cmdCode"></code></pre>
+        <textarea id="cmd" class="cmd" rows="3" spellcheck="false"
+          placeholder="curl -s https://api.example.com（或直接粘贴 URL）"></textarea>
+      </div>
+      <div class="cmd-foot">
+        <span class="hint" id="runHint">⌘↩ 运行</span>
+        <button class="primary-btn" id="runBtn">运行</button>
+      </div>
+    </section>
+
+    <section class="out">
+      <div class="tabs">
+        <button class="tab active" id="tabStdout">stdout <span class="size" id="stdoutSize"></span></button>
+        <button class="tab" id="tabStderr">stderr <span class="size" id="stderrSize"></span></button>
+        <span class="view-toggle" id="viewToggle" hidden>
+          <button class="vt-btn" id="vtPretty">美化</button>
+          <button class="vt-btn" id="vtRaw">原文</button>
+        </span>
+        <span class="spacer"></span>
+        <button class="icon-btn" id="copyBtn" title="复制输出（当前标签页）">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="8" height="8" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 009.5 2H3.5A1.5 1.5 0 002 3.5v6A1.5 1.5 0 003.5 11H5"/></svg>
+        </button>
+        <button class="icon-btn" id="saveBtn" title="另存为…">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+      </div>
+      <pre class="out-pre empty" id="output">暂无输出 —— 输入 curl 命令或直接粘贴 URL，⌘↩ 运行</pre>
+      <div class="status" id="statusText" data-kind="idle">就绪</div>
+    </section>
+
+    <aside class="hist" id="histPanel" hidden>
+      <div class="hist-head">
+        <span>历史</span><span class="hist-badge" id="histBadge"></span>
+        <span class="spacer"></span>
+        <button class="hist-clear" id="histClear">清空</button>
+      </div>
+      <div class="hist-filter">
+        <input id="histFilter" type="text" placeholder="过滤命令（子串，不分大小写）…" spellcheck="false" />
+      </div>
+      <div class="hist-list" id="histList"></div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" hidden><span id="toastText"></span></div>
+  <script src="tool.js"></script>
+</body>
+</html>
