@@ -302,6 +302,30 @@
       "author": "yiminlin",
       "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4.5\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 9.5h18M8 2.5v4M16 2.5v4\"/><path d=\"m8.5 15 2.2 2.2 4.8-4.7\"/></svg>",
       "downloadUrl": "https://github.com/linyimin0812/folyn-extensions/releases/download/folyn-work-schedule-0.3.0/folyn-work-schedule.zip"
+    },
+    {
+      "id": "curl-tool",
+      "name": {
+        "zh": "curl 工具",
+        "en": "curl Tool",
+        "ja": "curl ツール",
+        "fr": "Outil curl",
+        "de": "curl-Werkzeug",
+        "es": "Herramienta curl"
+      },
+      "version": "0.1.0",
+      "description": {
+        "zh": "在工具弹窗里直接跑 curl：本地执行、退出码/耗时/输出（stdout/stderr）、历史记录、复制与另存。exec 权限只声明 curl 一个程序。需要包含 process.exec 合约更新的 Folyn 宿主。",
+        "en": "Run curl in a tool window: local execution, exit code/timing/output (stdout/stderr), history, copy and save. The exec permission declares curl only. Requires Folyn with the process.exec contract update.",
+        "ja": "ツールウィンドウで curl を直接実行：ローカル実行、終了コード・所要時間・出力（stdout/stderr）、履歴、コピーと保存。exec 権限は curl のみ宣言。process.exec 契約更新を含む Folyn ホストが必要です。",
+        "fr": "Exécutez curl dans une fenêtre d'outil : exécution locale, code de sortie/durée/sortie (stdout/stderr), historique, copie et enregistrement. L'autorisation exec ne déclare que curl. Nécessite Folyn avec la mise à jour du contrat process.exec.",
+        "de": "curl direkt im Tool-Fenster ausführen: lokale Ausführung, Exit-Code/Dauer/Ausgabe (stdout/stderr), Verlauf, Kopieren und Speichern. Die exec-Berechtigung deklariert nur curl. Erfordert Folyn mit dem process.exec-Vertrags-Update.",
+        "es": "Ejecuta curl en una ventana de herramienta: ejecución local, código de salida/tiempo/salida (stdout/stderr), historial, copiar y guardar. El permiso exec declara solo curl. Requiere Folyn con la actualización del contrato process.exec."
+      },
+      "tier": "trusted",
+      "author": "yiminlin",
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4 17 10 11 4 5\"/><line x1=\"12\" y1=\"19\" x2=\"20\" y2=\"19\"/></svg>",
+      "downloadUrl": "https://github.com/linyimin0812/folyn-extensions/releases/download/curl-tool-0.1.0/curl-tool-0.1.0.zip"
     }
   ]
 }
