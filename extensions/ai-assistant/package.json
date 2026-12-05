@@ -9,7 +9,7 @@
     "clean": "rm -rf dist"
   },
   "devDependencies": {
-    "folyn-extension-sdk": "file:/Users/yiminlin/project/folyn/packages/extension-sdk",
+    "folyn-extension-sdk": "file:../../../folyn/packages/extension-sdk",
     "@types/react": "^18.3.12",
     "esbuild": "^0.23.0",
     "react": "^18.3.1",
